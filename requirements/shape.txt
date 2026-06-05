@@ -1,0 +1,43 @@
+# Shape pipeline deps (image -> mesh). Subset of upstream requirements.txt,
+# excluding texture-only packages (basicsr, realesrgan, bpy, cupy).
+# Framework versions kept at upstream's tested pins (model code depends on these APIs);
+# a few conflict-prone pins relaxed for py3.10 + cu130 torch.  # SPARK-VERIFY
+
+# --- model framework (keep pinned to upstream-tested) ---
+transformers==4.46.0
+diffusers==0.30.0
+accelerate==1.1.1
+safetensors>=0.4.4
+huggingface-hub>=0.30.2
+
+# --- numerics (numpy<2 to satisfy old deps; relaxed from upstream ==1.24.4) ---
+numpy<2
+scipy>=1.11
+einops>=0.8.0
+
+# --- image / io ---
+opencv-python-headless>=4.10
+imageio>=2.36
+scikit-image>=0.24          # marching cubes for shape extraction
+pillow>=10.0
+rembg>=2.0.65               # background removal
+onnxruntime>=1.16
+
+# --- mesh ---
+trimesh>=4.4
+pygltflib>=1.16
+pymeshlab>=2023.12          # bumped from upstream 2022.2.post3 for aarch64 wheels  # SPARK-VERIFY
+
+# --- pipeline plumbing ---
+omegaconf>=2.3
+pyyaml>=6.0
+tqdm>=4.66
+ninja>=1.11
+pybind11>=2.13
+timm
+torchdiffeq
+
+# --- serving (for the gradio/api entrypoints, optional but small) ---
+gradio>=5.0
+fastapi>=0.115
+uvicorn>=0.34

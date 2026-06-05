@@ -1,0 +1,46 @@
+# Hunyuan3D on DGX Spark. Mounts the host HF cache so weights are NOT re-downloaded
+# in-container (stage tencent/Hunyuan3D-2.1 first — see dgx-spark-setup).
+services:
+  shape:
+    build:
+      context: .
+      target: shape
+    image: hunyuan3d-spark:shape
+    runtime: nvidia
+    gpus: all
+    ipc: host
+    shm_size: "16gb"
+    environment:
+      - HF_HOME=/root/.cache/huggingface
+      - HF_HUB_OFFLINE=1            # weights are mounted; never hit the network
+      - NVIDIA_VISIBLE_DEVICES=all
+    volumes:
+      - ${HF_HOME:-~/.cache/huggingface}:/root/.cache/huggingface
+      - ./out:/workspace/out
+      - ./assets:/workspace/assets
+    working_dir: /workspace
+
+  full:
+    build:
+      context: .
+      target: full
+    image: hunyuan3d-spark:full
+    runtime: nvidia
+    gpus: all
+    ipc: host
+    shm_size: "16gb"
+    ports:
+      - "7860:7860"               # gradio UI when running the app
+    environment:
+      - HF_HOME=/root/.cache/huggingface
+      - HF_HUB_OFFLINE=1
+      - NVIDIA_VISIBLE_DEVICES=all
+    volumes:
+      - ${HF_HOME:-~/.cache/huggingface}:/root/.cache/huggingface
+      - ./out:/workspace/out
+      - ./assets:/workspace/assets
+      - build-cache:/opt/build_cache   # cache compiled kernels across rebuilds
+    working_dir: /workspace
+
+volumes:
+  build-cache:

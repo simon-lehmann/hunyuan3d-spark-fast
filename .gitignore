@@ -1,0 +1,11 @@
+.env
+out/*
+!out/.gitkeep
+*.glb
+*.obj
+*.ply
+assets/*.png
+!assets/.gitkeep
+__pycache__/
+*.pyc
+.venv/
