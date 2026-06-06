@@ -59,8 +59,28 @@ docker compose run --rm shape python scripts/benchmark.py --image assets/demo.pn
 Weights are read from the host HF cache (mounted), so no in-container download — stage
 `tencent/Hunyuan3D-2.1` first (see `dgx-spark-setup`).
 
-## Status
+## Status — working end-to-end on the GB10 ✅
 
-See the task list / commit history. Current: **scaffolding**. The Dockerfile and inference
-scripts are a recon-informed first draft and will be iterated against real build output on the
-GB10 — sections most likely to need a tweak are flagged with `# SPARK-VERIFY` comments.
+Both pipelines run on the Spark, built entirely from official Tencent sources:
+
+- **Shape** (`hunyuan3d-spark:shape`): image → mesh, **43.95 s** (2.78× over reference) with
+  FlashVDM + compile, quality-verified (Chamfer 0.58% of object size). See [`PERFORMANCE.md`](PERFORMANCE.md).
+- **Texture/PBR** (`hunyuan3d-spark:full`): mesh → albedo + metallic-roughness (2048²), **58.1 s**.
+  End-to-end image→textured-3D ≈ **102 s** (vs community ref ~170–200 s). **No Blender** — the
+  one `bpy` use (OBJ→GLB) is replaced by trimesh, preserving full PBR.
+
+Run it:
+```bash
+cp .env.example .env
+./scripts/build-shape.sh                                   # or: docker build --target full -t hunyuan3d-spark:full .
+# shape:
+docker compose run --rm shape python scripts/shape_infer.py --image /opt/hunyuan3d/assets/demo.png --out /workspace/out/shape.glb
+# texture (feed the shape mesh back in):
+docker compose run --rm full python scripts/texture_infer.py --mesh /workspace/out/shape.glb --image /opt/hunyuan3d/assets/demo.png --out /workspace/out/textured.glb
+```
+
+aarch64/CUDA-13 fixes applied (see `patches/` + `# SPARK-VERIFY` comments): cu130 torch for
+sm_121, Qt/GL libs for pymeshlab, offline HF-cache path resolution, `--no-build-isolation` +
+`LD_LIBRARY_PATH` for the CUDA kernel, `sysconfig` ext-suffix for the renderer, trimesh-4
+`face_count=`, and deps `xatlas` + `fast-simplification`. Needs `tencent/Hunyuan3D-2.1` +
+`facebook/dinov2-giant` staged in the HF cache.

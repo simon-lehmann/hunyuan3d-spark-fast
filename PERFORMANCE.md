@@ -69,9 +69,27 @@ baseline too) — that's a property of the model output, not a FlashVDM artifact
 > Methodology note: the pipeline is **stochastic**; always fix `--seed` before comparing meshes,
 > or you are comparing different generations, not measuring an optimization. (Learned the hard way.)
 
+## Results — texture/PBR pipeline (`full` target)
+
+Input: a shape mesh (from the shape stage) + `assets/demo.png`, `max_num_view=6`, `resolution=512`.
+Output: remeshed to ~40 K faces, glTF PBRMaterial with **albedo (2048²) + metallic-roughness (2048²)**.
+
+| Stage | s/asset | notes |
+|---|---|---|
+| **texture baseline** | **58.1** | TF32 on; multiview diffusion (6 views) + super-res + bake + inpaint |
+| **end-to-end** (shape + texture) | **~102** (44 + 58) | vs community reference ~170–200 s |
+
+The texture stage is dominated by the **multiview diffusion** (6 view-conditioned UNet passes).
+`torch.compile` on that UNet (`--compile`) **measured 147.8 s one-shot vs 58.1 s baseline** — i.e.
+*slower*, because the ~90 s compile warmup isn't amortized in a single run (and the GB10 has too
+few SMs for `max_autotune_gemm`, so the steady-state win is modest). Output is identical (lossless).
+**Recommendation: default OFF for one-shot; only enable for a long-running server** that reuses the
+compiled UNet across many generations. (No FlashVDM here — that's a shape-decode optimization.)
+
 ### Not yet measured (opt-in lossy levers, next)
 | Config | expectation | status |
 |---|---|---|
-| fewer steps (50→30) | ~1.5× more, low quality cost | TODO |
-| fp8 DiT | bandwidth win on Spark | TODO |
-| texture/`full` pipeline | community ref ~170–200 s end-to-end | TODO (task #4) |
+| shape: fewer steps (50→30) | ~1.5× more, low quality cost | TODO |
+| shape: fp8 DiT | bandwidth win on Spark | TODO |
+| texture: `--compile` one-shot | 147.8 s — slower (warmup) | measured: don't use one-shot |
+| texture: fewer views (6→4) / res | faster, lower coverage | opt-in |
