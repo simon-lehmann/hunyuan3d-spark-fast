@@ -78,39 +78,59 @@ ENTRYPOINT ["python"]
 CMD ["scripts/benchmark.py", "--help"]
 
 ###############################################################################
-# full — adds the PBR texture pipeline (bpy, custom_rasterizer, renderer)
-# Follows the community blueprint's *fixes* (official source code only):
+# full — adds the PBR texture pipeline. Source recon found this is far simpler
+# than the community blueprint suggested:
+#   - NO Blender: bpy only did OBJ->GLB; replaced with trimesh (patches/fix_bpy_glb.py)
+#   - NO cupy: not imported in the inference path
 #   - basicsr imports torchvision.transforms.functional_tensor (removed >=0.17): patched
-#   - bpy 4.0 has no aarch64 wheel: try pip, else build Blender from source
-#   - cupy-cuda12x on a CUDA-13 box: swap for a CUDA-13-compatible build
+#   - custom_rasterizer: a torch CUDAExtension; DifferentiableRenderer: a one-line c++ build
+# Builds are fail-loud (no `|| true`) so nothing is silently broken.
 ###############################################################################
 FROM base AS full
-
-# extra headless libs for Blender/offscreen rendering
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        libxi6 libxrender1 libxxf86vm1 libxfixes3 libxkbcommon0 libsm6 \
-        libegl1 libopengl0 libglu1-mesa \
-    && rm -rf /var/lib/apt/lists/*
 
 COPY requirements/shape.txt /tmp/shape.txt
 COPY requirements/texture-extra.txt /tmp/texture-extra.txt
 RUN uv pip install -r /tmp/shape.txt
-
-# Texture deps. bpy may need a source build if no aarch64 wheel resolves.  # SPARK-VERIFY
-RUN uv pip install -r /tmp/texture-extra.txt || true
+RUN uv pip install -r /tmp/texture-extra.txt
 
 # Patch basicsr for modern torchvision (functional_tensor -> functional)
 COPY patches/fix_basicsr.py /tmp/fix_basicsr.py
-RUN python /tmp/fix_basicsr.py || echo "WARN: basicsr patch skipped (not installed yet)"
+RUN python /tmp/fix_basicsr.py
 
-# Build the custom CUDA kernels from the official tree
-RUN cd /opt/hunyuan3d/hy3dpaint/custom_rasterizer && uv pip install -e . ; \
-    cd /opt/hunyuan3d/hy3dpaint/DifferentiableRenderer && bash compile_mesh_painter.sh || \
-      echo "WARN: kernel build needs attention — see logs"   # SPARK-VERIFY kernel build
+# Replace the bpy OBJ->GLB path with a trimesh one (no Blender build)
+COPY patches/fix_bpy_glb.py /tmp/fix_bpy_glb.py
+RUN python /tmp/fix_bpy_glb.py
+
+# Fix the remesh call for modern trimesh (face_count= keyword)
+COPY patches/fix_trimesh_simplify.py /tmp/fix_trimesh_simplify.py
+RUN python /tmp/fix_trimesh_simplify.py
+
+# Build the custom CUDA rasterizer (torch CUDAExtension, sm_121 via TORCH_CUDA_ARCH_LIST).
+# --no-build-isolation so setup.py's `import torch` resolves against our venv.
+RUN cd /opt/hunyuan3d/hy3dpaint/custom_rasterizer && \
+    uv pip install -e . --no-build-isolation
+
+# Build the DifferentiableRenderer mesh-inpaint helper (CPU pybind11).
+# The shipped compile_mesh_painter.sh uses `python3-config` (absent in the uv standalone
+# python), so it emits a wrongly-named, un-importable file. Build with the correct
+# EXT_SUFFIX and verify the import here (fail-loud).
+RUN cd /opt/hunyuan3d/hy3dpaint/DifferentiableRenderer && \
+    EXT=$(python -c "import sysconfig; print(sysconfig.get_config_var('EXT_SUFFIX'))") && \
+    c++ -O3 -Wall -shared -std=c++11 -fPIC $(python -m pybind11 --includes) \
+        mesh_inpaint_processor.cpp -o "mesh_inpaint_processor${EXT}" && \
+    python -c "from mesh_inpaint_processor import meshVerticeInpaint; print('inpaint .so OK')"
 
 # RealESRGAN weight used by the texture upscaler
-RUN wget -q https://github.com/xinntao/Real-ESRGAN/releases/download/v0.1.0/RealESRGAN_x4plus.pth \
-        -P /opt/hunyuan3d/hy3dpaint/ckpt || echo "WARN: realesrgan weight fetch failed"
+RUN mkdir -p /opt/hunyuan3d/hy3dpaint/ckpt && \
+    wget -q https://github.com/xinntao/Real-ESRGAN/releases/download/v0.1.0/RealESRGAN_x4plus.pth \
+        -P /opt/hunyuan3d/hy3dpaint/ckpt
+
+# The compiled kernel links libc10.so (torch core); make torch's lib dir discoverable
+# so the .so loads even if torch isn't imported first. (Placed late: keeps kernel cache.)
+ENV LD_LIBRARY_PATH=/opt/venv/lib/python3.10/site-packages/torch/lib:${LD_LIBRARY_PATH}
+
+# Import smoke test: confirms kernels + trimesh-glb + pipeline import on aarch64
+RUN cd /opt/hunyuan3d/hy3dpaint && python -c "import torch, custom_rasterizer; from DifferentiableRenderer.mesh_utils import convert_obj_to_glb; print('texture deps import OK')"
 
 COPY scripts/ /workspace/scripts/
 WORKDIR /workspace

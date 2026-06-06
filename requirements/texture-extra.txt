@@ -1,17 +1,14 @@
-# Texture/PBR-only deps (on top of shape.txt). These are the aarch64 pain points.
-# See patches/ and the Dockerfile `full` stage for the fixes.  # SPARK-VERIFY all
+# Texture/PBR-only deps (on top of shape.txt).
+# NOTE after source recon:
+#   - bpy: NOT installed — used only for OBJ->GLB, replaced by trimesh (patches/fix_bpy_glb.py)
+#   - cupy: NOT imported anywhere in the inference path — dropped
+#   - pymeshlab / xatlas: already in shape.txt
+# So the texture pipeline only really adds the upscaler + a couple of helpers.
 
+xatlas                     # UV unwrapping (builds from source on aarch64, ~7s)
+fast-simplification        # trimesh quadric-decimation backend (remesh step)
 realesrgan==0.3.0
 basicsr==1.4.2              # imports torchvision.transforms.functional_tensor -> patched
-open3d>=0.18                # aarch64 wheel availability varies by version
-pytorch-lightning==1.9.5
+open3d>=0.18                # aarch64 wheels exist for recent versions
+pytorch-lightning>=2.0      # upstream pins 1.9.5; relaxed for modern torch  # SPARK-VERIFY
 torchmetrics>=1.6
-
-# bpy (Blender as a Python module). No reliable aarch64 PyPI wheel for 4.0;
-# if this line fails to resolve, the Dockerfile falls back to building Blender 4.0.2
-# from source (-DWITH_PYTHON_MODULE=ON -DWITH_HEADLESS=ON).
-bpy==4.0 ; platform_machine == "x86_64"
-
-# cupy: upstream pins cupy-cuda12x (CUDA 12). On the CUDA-13 Spark this needs a
-# CUDA-13 build or a source build. Left unpinned here; resolve at build time.  # SPARK-VERIFY
-# cupy-cuda13x
