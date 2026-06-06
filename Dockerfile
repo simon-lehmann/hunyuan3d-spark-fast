@@ -21,6 +21,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     HF_HUB_DISABLE_TELEMETRY=1 \
     QT_QPA_PLATFORM=offscreen \
     UV_PYTHON_INSTALL_DIR=/opt/uv-python \
+    UV_HTTP_TIMEOUT=1200 \
     VIRTUAL_ENV=/opt/venv \
     PATH=/opt/venv/bin:/root/.local/bin:$PATH
 
@@ -39,6 +40,17 @@ RUN uv venv --python 3.10 "$VIRTUAL_ENV"
 # PyTorch for Blackwell sm_121. Upstream pins torch==2.5.1+cu124 which CANNOT run
 # on GB10 — override with the cu130 aarch64 index (sm_121-capable).  # SPARK-VERIFY pin
 RUN uv pip install torch torchvision --index-url https://download.pytorch.org/whl/cu130
+
+# Qt/graphics runtime libs for pymeshlab (Qt-based) + headless rendering.
+# Placed AFTER the torch layer so the large torch download stays cached.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        libharfbuzz0b libfontconfig1 libfreetype6 libdbus-1-3 \
+        libopengl0 libglx0 libglu1-mesa \
+        libxcb1 libxcb-render0 libxcb-shm0 libxcb-xfixes0 libxcb-shape0 \
+        libxcb-xkb1 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 \
+        libxcb-render-util0 libxcb-sync1 libxcb-util1 libxcb-xinerama0 \
+        libxkbcommon0 libxkbcommon-x11-0 libx11-xcb1 libxrender1 libxext6 libsm6 \
+    && rm -rf /var/lib/apt/lists/*
 
 # Official Hunyuan3D 2.1 source (NOT the community port)
 ARG HUNYUAN_REF=main

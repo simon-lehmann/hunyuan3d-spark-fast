@@ -38,13 +38,40 @@ biggest wins reduce *memory traffic*, not FLOPs.
 3. Lock in the near-lossless set as the **default**.
 4. Only then explore the opt-in lossy levers, each with a side-by-side quality check.
 
-## Results (to be filled in on the GB10)
+## Results — measured on the GB10 (DGX Spark), shape pipeline
 
-| Config | Steps | dtype | compile | s/asset (shape) | s/asset (full) | notes |
-|---|---|---|---|---|---|---|
-| reference (upstream defaults) | 50 | bf16 | off | _TBD_ | ~170–200 (community) | |
-| baseline near-lossless | 50 | bf16 | on | _TBD_ | _TBD_ | target config |
-| +fewer steps | 30 | bf16 | on | _TBD_ | _TBD_ | opt-in |
-| +fp8 DiT | 50 | fp8 | on | _TBD_ | _TBD_ | opt-in |
+Input: `assets/demo.png`, 50 steps, fp16, `octree_resolution=384`. Times are mean of 3 timed
+runs after a warmup (compile/graph capture not counted). Peak GPU mem ~9 GB (box has 121 GB —
+the model is tiny relative to the hardware; lots of headroom for batching).
 
-> Numbers are intentionally blank until measured on the actual hardware — see design principle #4.
+| Config | s/asset | speedup | mesh faces | notes |
+|---|---|---|---|---|
+| reference (no compile, no FlashVDM) | **114–122** | 1.0× | ~0.75 M | dense marching-cubes decode |
+| `compile` only | **112.8** | 1.08× | ~0.75 M | lossless, but marginal — decode is the bottleneck, not sampling |
+| **FlashVDM only** | **46.5** | **2.46×** | ~1.28 M | fast volume decode; quality-equivalent (see below) |
+| **FlashVDM + compile (DEFAULT)** | **43.95 ±0.11** | **2.78×** | ~1.28 M | recommended baseline |
+
+### Why FlashVDM is the win
+Profiling showed the bottleneck is **volume decoding**, not diffusion sampling — so `compile`
+(which mainly helps the sampler) only buys ~8%, while FlashVDM (which rewrites the decode) buys
+2.5×. The decode-bound nature of this model is the key insight.
+
+### Quality: FlashVDM is equivalent, not lossy
+Seed-controlled A/B (same `generator`, seed 42) — only the decoder differs:
+- **Point-cloud Chamfer = 0.0116 = 0.58 % of object size** (p95 ~2 %, max ~3.3 %)
+- Volume within 3 %, bounding box within ~1 %, surface area within 2 %
+- FlashVDM actually produces **more** geometry (1.28 M vs 0.75 M faces)
+
+Note: meshes from this model are **not watertight regardless of decoder** (verified on the
+baseline too) — that's a property of the model output, not a FlashVDM artifact. Add a
+`trimesh.repair`/hole-fill post-process if you need watertight output (e.g. for 3D printing).
+
+> Methodology note: the pipeline is **stochastic**; always fix `--seed` before comparing meshes,
+> or you are comparing different generations, not measuring an optimization. (Learned the hard way.)
+
+### Not yet measured (opt-in lossy levers, next)
+| Config | expectation | status |
+|---|---|---|
+| fewer steps (50→30) | ~1.5× more, low quality cost | TODO |
+| fp8 DiT | bandwidth win on Spark | TODO |
+| texture/`full` pipeline | community ref ~170–200 s end-to-end | TODO (task #4) |
